@@ -38,7 +38,7 @@ def main():
         dropout_prob=dropout_prob
     ).to(device)
 
-    model.load_state_dict(torch.load(model_path, map_location=device))
+    model.load_state_dict(torch.load(model_path, map_location=device, weights_only=True))
     model.eval()
 
     # --- INFERENCE ---

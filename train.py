@@ -6,7 +6,7 @@ from sklearn.model_selection import train_test_split
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset, DataLoader, Subset
 from torchvision import transforms
 
 # --- Dataset ---
@@ -21,7 +21,7 @@ class UnityShapesDataset(Dataset):
         self.samples = []
         for cls_name in self.classes:
             cls_folder = os.path.join(root_dir, cls_name)
-            for fname in os.listdir(cls_folder):
+            for fname in sorted(os.listdir(cls_folder)):
                 if fname.lower().endswith(".png"):
                     self.samples.append((os.path.join(cls_folder, fname), self.class_to_idx[cls_name]))
 
@@ -89,6 +89,20 @@ def l1_regularization(model, l1_lambda=5e-6):
             l1_norm += param.abs().sum()
     return l1_lambda * l1_norm
 
+# --- Train/validation split ---
+def split_datasets(data_dir, train_transform, val_transform, test_size=0.2, seed=42):
+    # Two dataset objects: a Subset shares its parent, so one object cannot hold two transforms.
+    train_source = UnityShapesDataset(data_dir, transform=train_transform)
+    val_source = UnityShapesDataset(data_dir, transform=val_transform)
+    labels = [label for _, label in train_source.samples]
+    train_indices, val_indices = train_test_split(
+        list(range(len(labels))),
+        test_size=test_size,
+        random_state=seed,
+        stratify=labels,
+    )
+    return Subset(train_source, train_indices), Subset(val_source, val_indices)
+
 # --- Training ---
 def train_model(
     data_dir,
@@ -118,20 +132,10 @@ def train_model(
     ])
 
     # Load and check dataset
-    full_dataset = UnityShapesDataset(data_dir, transform=train_transform)
+    train_dataset, val_dataset = split_datasets(data_dir, train_transform, val_transform, test_size)
+    full_dataset = train_dataset.dataset
     print(f"Classes: {full_dataset.classes}")
-    labels_all = [label for _, label in full_dataset.samples]
-    print("Full dataset label distribution:", Counter(labels_all))
-
-    train_indices, val_indices = train_test_split(
-        list(range(len(full_dataset))),
-        test_size=test_size,
-        random_state=42,
-        stratify=labels_all,
-    )
-    train_dataset = torch.utils.data.Subset(full_dataset, train_indices)
-    val_dataset = torch.utils.data.Subset(full_dataset, val_indices)
-    val_dataset.dataset.transform = val_transform
+    print("Full dataset label distribution:", Counter(label for _, label in full_dataset.samples))
 
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=4, pin_memory=True)
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=4, pin_memory=True)
@@ -204,7 +208,7 @@ def train_model(
             break
 
     print("Training complete. Loading best model...")
-    model.load_state_dict(torch.load("best_sigma_pi_sigma_model.pth"))
+    model.load_state_dict(torch.load("best_sigma_pi_sigma_model.pth", weights_only=True))
     return model
 
 if __name__ == "__main__":
